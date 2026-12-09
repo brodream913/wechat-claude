@@ -1,0 +1,31 @@
+[project]
+name = "wechat-claude"
+version = "0.1.0"
+description = "Let Claude read and send messages in your own WeChat for Windows (MCP server)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.3,<3",
+    "pycryptodome>=3.20",
+    "zstandard>=0.22",
+    # Key finder + message parser for WeChat 4.x (WTFPL), pinned to a reviewed commit.
+    "wxexport @ https://github.com/fangtimmy/wechat4-db-decrypt/archive/7bb6af35e546426e42d0c6bc2710c62e33588163.zip",
+    "pywinauto>=0.6.8; sys_platform == 'win32'",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.scripts]
+wechat-claude = "wechat_claude.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wechat_claude"]
