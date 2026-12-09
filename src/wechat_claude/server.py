@@ -1,9 +1,7 @@
-"""MCP server that lets Claude read and send your WeChat messages."""
+"""MCP server that lets Claude read your WeChat messages (read-only)."""
 from __future__ import annotations
 
-import os
 import threading
-import time
 from datetime import datetime, timedelta
 
 from mcp.server.mcpserver import MCPServer
@@ -17,17 +15,14 @@ Tools for the user's own personal WeChat account on this Windows PC.
 - Chats are identified by a contact's remark, nickname, WeChat ID, or the `id` returned by
   other tools. If a name is ambiguous, the tool lists the candidates: pick one by `id`.
 - Times are in this computer's local time zone.
-- send_message posts as the user to real people. Only send when the user asked for that
-  message, to that chat, in this conversation. Show the exact text first if you wrote it.
+- Read-only: these tools can't send messages. If the user wants to reply, write the text
+  for them to paste into WeChat themselves.
 """
 
 mcp = MCPServer("wechat", instructions=INSTRUCTIONS)
 
 _store: WeChatStore | None = None
 _store_lock = threading.Lock()
-_last_send = 0.0
-MAX_SEND_CHARS = 2000
-MIN_SEND_INTERVAL = 5.0
 
 
 def store() -> WeChatStore:
@@ -51,10 +46,6 @@ def _parse_date(value: str | None, end_of_day: bool = False) -> int | None:
         except ValueError:
             continue
     raise ValueError(f"Use YYYY-MM-DD or 'YYYY-MM-DD HH:MM' for dates, not '{value}'.")
-
-
-def _norm(text: str) -> str:
-    return " ".join(text.split())
 
 
 def _err(exc: Exception) -> dict:
@@ -113,72 +104,6 @@ def search_messages(query: str, chat: str | None = None, days: int = 30,
         return {"results": store().search_messages(query, chat, max(0, days), max(1, min(limit, 200)))}
     except Exception as exc:  # noqa: BLE001
         return _err(exc)
-
-
-@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True,
-                                      idempotent_hint=False, open_world_hint=True))
-def send_message(chat: str, text: str) -> dict:
-    """Send a text message as the user, to one contact or group, through the WeChat app.
-
-    This really sends: only call it when the user asked for this message to go to this
-    chat. WeChat must be open and logged in; the window comes to the front briefly.
-    Afterwards the tool checks WeChat's own records to confirm where the message went.
-    """
-    global _last_send
-    text = text.strip()
-    if not text:
-        return _err(ValueError("The message is empty."))
-    if len(text) > MAX_SEND_CHARS:
-        return _err(ValueError(f"Messages are limited to {MAX_SEND_CHARS} characters."))
-    if os.environ.get("WECHAT_CLAUDE_DISABLE_SEND") == "1":
-        return _err(RuntimeError("Sending is turned off (WECHAT_CLAUDE_DISABLE_SEND=1)."))
-    wait = MIN_SEND_INTERVAL - (time.time() - _last_send)
-    if wait > 0:
-        time.sleep(wait)
-
-    from .sender import SendError, type_message
-
-    try:
-        s = store()
-        contact = s.resolve_chat(chat)
-        if contact.display == contact.username and not contact.alias:
-            return _err(ValueError(
-                f"'{contact.username}' has no name WeChat's search can find. "
-                "Give it a remark or name in WeChat first."))
-        clashes = [c for c in s.contacts().values()
-                   if c.username != contact.username and c.display == contact.display]
-        if clashes:
-            return _err(AmbiguousChat(
-                f"Another chat is also called '{contact.display}', so WeChat's search could "
-                "open the wrong one. Give this contact a unique remark in WeChat first."))
-        started = int(time.time()) - 2
-        type_message(contact.display, text)
-        _last_send = time.time()
-    except (AmbiguousChat, ChatNotFound, ValueError, SendError) as exc:
-        return _err(exc)
-    except Exception as exc:  # noqa: BLE001
-        return _err(exc)
-
-    for _ in range(12):
-        time.sleep(1.0)
-        try:
-            mine = s.latest_from_me(contact.username, started)
-        except Exception:  # noqa: BLE001
-            mine = []
-        if any(_norm(m["parsed"]["content"]) == _norm(text) for m in mine):
-            return {"status": "sent", "chat": contact.display, "verified": True}
-
-    try:
-        elsewhere = s.find_my_message_anywhere(text, started)
-    except Exception:  # noqa: BLE001
-        elsewhere = []
-    if elsewhere:
-        return {"status": "sent_to_wrong_chat", "intended": contact.display,
-                "landed_in": elsewhere,
-                "warning": "The message went to a different chat. Tell the user right away."}
-    return {"status": "unconfirmed", "chat": contact.display,
-            "warning": "Could not confirm the message was sent. Ask the user to check WeChat "
-                       "before trying again, to avoid sending it twice."}
 
 
 def main() -> None:

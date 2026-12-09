@@ -362,29 +362,3 @@ class WeChatStore:
                 "parsed": parsed,
             })
         return out
-
-    def latest_from_me(self, username: str, since: int) -> list[dict]:
-        """My own messages in a chat since a timestamp (used to confirm a send)."""
-        rows = self._rows(username, "WHERE create_time >= ?", (since,), "DESC", 20)
-        return [r for r in rows if r["sender_id"] == self.settings.my_wxid]
-
-    def find_my_message_anywhere(self, text: str, since: int) -> list[str]:
-        """Chats where I sent ``text`` since ``since`` (to spot a misdirected send)."""
-        found = []
-        by_table = {msg_table(u): u for u in self._chat_usernames()}
-        for path in self._message_dbs():
-            conn = _connect(path)
-            try:
-                tables = [r[0] for r in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")]
-            finally:
-                conn.close()
-            for table in tables:
-                username = by_table.get(table)
-                if not username:
-                    continue
-                for raw in self._rows_from(path, table, username, since):
-                    if (raw["sender_id"] == self.settings.my_wxid
-                            and " ".join(raw["parsed"]["content"].split()) == " ".join(text.split())):
-                        found.append(self.display_name(username))
-        return found

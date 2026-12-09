@@ -101,19 +101,6 @@ def cmd_serve(_args: argparse.Namespace) -> None:
     main()
 
 
-def cmd_send_test(args: argparse.Namespace) -> None:
-    """Diagnose sending: show WeChat's windows, then go through the motions."""
-    from .sender import describe_windows, type_message
-    from .store import WeChatStore
-    for w in describe_windows():
-        print("window:", w)
-    store = WeChatStore(Settings.load())
-    contact = store.resolve_chat(args.chat)
-    print(f"chat: {contact.username} -> searching for '{contact.display}'")
-    type_message(contact.display, args.text, dry_run=not args.really_send)
-    print("done" + ("" if args.really_send else " (dry run: nothing was sent)"))
-
-
 def cmd_forget(_args: argparse.Namespace) -> None:
     shutil.rmtree(app_dir(), ignore_errors=True)
     print(f"Deleted saved keys and the decrypted copy in {app_dir()}")
@@ -128,11 +115,6 @@ def main() -> None:
     p.set_defaults(func=cmd_setup)
     sub.add_parser("doctor", help="check that reading works").set_defaults(func=cmd_doctor)
     sub.add_parser("serve", help="run the MCP server (Claude starts this)").set_defaults(func=cmd_serve)
-    p = sub.add_parser("send-test", help="diagnose sending (dry run unless --really-send)")
-    p.add_argument("chat")
-    p.add_argument("--text", default="Test from Claude")
-    p.add_argument("--really-send", action="store_true")
-    p.set_defaults(func=cmd_send_test)
     sub.add_parser("forget", help="delete saved keys and decrypted data").set_defaults(func=cmd_forget)
     args = parser.parse_args()
     args.func(args)

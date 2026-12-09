@@ -79,8 +79,6 @@ def test_incremental_refresh(env, monkeypatch):
     assert msgs[-1]["text"] == "on my way"
     total = settings.db_dir.joinpath("message/message_0.db").stat().st_size // 4096
     assert 0 < len(calls) < total
-    assert store.latest_from_me(ALICE, BASE + 55)[0]["parsed"]["content"] == "on my way"
-    assert store.find_my_message_anywhere("on   my way", BASE + 55) == ["Alice"]
 
 
 def test_wrong_key(env, tmp_path):

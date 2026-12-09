@@ -20,8 +20,8 @@ def server(tmp_path, monkeypatch):
 def test_tools_listed(server):
     tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
     assert set(tools) == {"list_recent_chats", "find_contacts", "read_messages",
-                          "search_messages", "send_message"}
-    assert tools["send_message"].annotations.destructive_hint is True
+                          "search_messages"}
+    assert all(t.annotations.read_only_hint for t in tools.values())
     assert tools["read_messages"].annotations.read_only_hint is True
 
 
@@ -32,28 +32,3 @@ def test_read_tools(server):
     assert "error" in server.read_messages("Bob")
     assert "error" in server.read_messages("Alice", since="tomorrow")
     assert server.find_contacts("hiking")["matches"][0]["type"] == "group"
-
-
-def test_send_guards(server, monkeypatch):
-    assert "error" in server.send_message("Alice", "   ")
-    assert "error" in server.send_message("Bob", "hi")  # two contacts named Bob
-    monkeypatch.setenv("WECHAT_CLAUDE_DISABLE_SEND", "1")
-    assert "turned off" in server.send_message("Alice", "hi")["error"]
-
-
-def test_send_confirms_from_db(server, monkeypatch, tmp_path):
-    from wechat_claude import sender
-    sent = {}
-
-    def fake_type(name, text):
-        sent["name"] = name
-        # Simulate WeChat writing the message into its database.
-        from fixtures import ALICE
-        s = server.store()
-        build(tmp_path / "plain", s.settings.db_dir,
-              extra_messages=[(ALICE, (9, 1, int(__import__("time").time()), 9, 1, text.encode(), 0))])
-    monkeypatch.setattr(sender, "type_message", fake_type)
-    monkeypatch.setattr(server.time, "sleep", lambda s: None)
-    out = server.send_message("alice88", "running 5 min late")
-    assert sent["name"] == "Alice"
-    assert out == {"status": "sent", "chat": "Alice", "verified": True}

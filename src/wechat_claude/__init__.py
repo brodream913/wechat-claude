@@ -1,1 +1,1 @@
-"""Let Claude read and send messages in your own WeChat."""
+"""Let Claude read your own WeChat (read-only)."""
