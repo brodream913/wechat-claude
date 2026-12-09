@@ -7,8 +7,10 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import hashlib
+import os
 import sqlite3
 import struct
+import sys
 from pathlib import Path
 
 import zstandard
@@ -34,9 +36,21 @@ def msg_table(u: str) -> str:
     return "Msg_" + hashlib.md5(u.encode()).hexdigest()
 
 
+def _sqlite_lib() -> str:
+    found = ctypes.util.find_library("sqlite3")
+    if found:
+        return found
+    # Windows: Python ships sqlite3.dll in its DLLs folder, which isn't on PATH.
+    for base in (sys.base_prefix, sys.prefix, os.path.dirname(sys.executable)):
+        candidate = os.path.join(base, "DLLs", "sqlite3.dll")
+        if os.path.exists(candidate):
+            return candidate
+    raise RuntimeError("sqlite3 library not found")
+
+
 def _sqlite_with_reserve(path: Path, statements: list[tuple[str, tuple]]) -> None:
     """Create a SQLite file whose pages keep 80 bytes free, like SQLCipher."""
-    lib = ctypes.CDLL(ctypes.util.find_library("sqlite3"))
+    lib = ctypes.CDLL(_sqlite_lib())
     lib.sqlite3_open.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
     lib.sqlite3_file_control.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int,
                                          ctypes.c_void_p]
@@ -61,7 +75,11 @@ def _sqlite_with_reserve(path: Path, statements: list[tuple[str, tuple]]) -> Non
             conn.execute(sql, params)
     conn.commit()
     conn.close()
-    assert sqlite3.connect(path).execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    check = sqlite3.connect(path)
+    try:
+        assert check.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        check.close()  # Windows can't replace a file that is still open
 
 
 def encrypt(plain: Path, out: Path, key: bytes, salt: bytes) -> None:
