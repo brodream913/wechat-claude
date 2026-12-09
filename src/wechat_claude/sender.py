@@ -144,6 +144,10 @@ def _bring_to_front(hwnd: int) -> None:
     target_pid = pid_of(hwnd)
 
     def wechat_in_front() -> bool:
+        # Esc can hide WeChat 4's main window while it stays "foreground",
+        # so it must also be visible and not minimised.
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return False
         fg = user32.GetForegroundWindow()
         # WeChat's search results can be a popup of their own, which is fine.
         return bool(fg) and (fg == hwnd or pid_of(fg) == target_pid)
@@ -152,6 +156,8 @@ def _bring_to_front(hwnd: int) -> None:
         return
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    elif not user32.IsWindowVisible(hwnd):
+        user32.ShowWindow(hwnd, 5)  # SW_SHOW
     for attempt in range(4):
         if wechat_in_front():
             return
@@ -217,7 +223,7 @@ def type_message(search_name: str, text: str, dry_run: bool = False) -> None:
         send_keys(seq)
 
     with _Clipboard() as clip:
-        keys("{ESC}")
+        # No Esc here: in WeChat 4 it hides the main window.
         keys("^f")
         time.sleep(0.6)
         clip.set(search_name)
