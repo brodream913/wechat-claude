@@ -18,7 +18,7 @@ dependencies = [
 wechat-claude = "wechat_claude.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pillow>=10"]
 
 [build-system]
 requires = ["hatchling"]

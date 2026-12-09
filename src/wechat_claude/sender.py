@@ -117,31 +117,123 @@ class _Clipboard:
                 pass
 
 
-def type_message(search_name: str, text: str) -> None:
-    """Open the chat called ``search_name`` in WeChat and send ``text``."""
+def describe_windows() -> list[dict]:
+    """Diagnostics: WeChat's visible windows, biggest first."""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    out = []
+    for hwnd, area in _weixin_windows():
+        title = ctypes.create_unicode_buffer(256)
+        cls = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, title, 256)
+        user32.GetClassNameW(hwnd, cls, 256)
+        out.append({"hwnd": hwnd, "area": area, "title": title.value, "class": cls.value})
+    return out
+
+
+def _bring_to_front(hwnd: int) -> None:
+    """Make WeChat the foreground window, or fail before any key is pressed."""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.GetForegroundWindow.restype = wt.HWND
+
+    def pid_of(h) -> int:
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        return pid.value
+
+    target_pid = pid_of(hwnd)
+
+    def wechat_in_front() -> bool:
+        fg = user32.GetForegroundWindow()
+        # WeChat's search results can be a popup of their own, which is fine.
+        return bool(fg) and (fg == hwnd or pid_of(fg) == target_pid)
+
+    if wechat_in_front():
+        return
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    for attempt in range(4):
+        if wechat_in_front():
+            return
+        if attempt == 0:
+            user32.SetForegroundWindow(hwnd)
+        elif attempt == 1:
+            # Windows only lets a process take the foreground right after input;
+            # a harmless Alt tap counts as input.
+            user32.keybd_event(0x12, 0, 0, 0)
+            user32.keybd_event(0x12, 0, 2, 0)
+            user32.SetForegroundWindow(hwnd)
+        else:
+            fg = user32.GetForegroundWindow()
+            fg_thread = user32.GetWindowThreadProcessId(fg, None)
+            me = kernel32.GetCurrentThreadId()
+            user32.AttachThreadInput(me, fg_thread, True)
+            try:
+                user32.BringWindowToTop(hwnd)
+                user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                user32.SetForegroundWindow(hwnd)
+            finally:
+                user32.AttachThreadInput(me, fg_thread, False)
+        time.sleep(0.3)
+    if not wechat_in_front():
+        raise SendError("Windows would not bring WeChat to the front, so nothing was typed. "
+                        "Click on the WeChat window once and try again.")
+
+
+def _snap(hwnd: int, label: str) -> None:
+    folder = os.environ.get("WECHAT_CLAUDE_DEBUG_DIR")
+    if not folder:
+        return
+    try:
+        from PIL import ImageGrab
+        user32 = ctypes.WinDLL("user32")
+        rect = wt.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        os.makedirs(folder, exist_ok=True)
+        ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True) \
+            .save(os.path.join(folder, f"{time.strftime('%H%M%S')}-{label}.png"))
+    except Exception:  # noqa: BLE001 - diagnostics only
+        pass
+
+
+def type_message(search_name: str, text: str, dry_run: bool = False) -> None:
+    """Open the chat called ``search_name`` in WeChat and send ``text``.
+
+    With dry_run, everything happens except the final Enter, and the typed text is
+    cleared again.
+    """
     if not IS_WINDOWS:
         raise SendError("Sending only works on Windows with the WeChat app open.")
-    from pywinauto.controls.hwndwrapper import HwndWrapper
     from pywinauto.keyboard import send_keys
 
     hwnd = _main_window()
-    window = HwndWrapper(hwnd)
-    if window.is_minimized():
-        window.restore()
-    window.set_focus()
-    time.sleep(0.4)
+    _bring_to_front(hwnd)
+    time.sleep(0.3)
+    _snap(hwnd, "1-front")
+
+    def keys(seq: str) -> None:
+        # Re-check before every keystroke batch so nothing lands in another app.
+        _bring_to_front(hwnd)
+        send_keys(seq)
 
     with _Clipboard() as clip:
-        send_keys("{ESC}")
-        send_keys("^f")
-        time.sleep(0.5)
+        keys("{ESC}")
+        keys("^f")
+        time.sleep(0.6)
         clip.set(search_name)
-        send_keys("^a^v")
-        time.sleep(1.6)  # let search results load
-        send_keys("{ENTER}")
-        time.sleep(1.0)
+        keys("^a^v")
+        time.sleep(1.8)  # let search results load
+        _snap(hwnd, "2-search")
+        keys("{ENTER}")
+        time.sleep(1.2)
+        _snap(hwnd, "3-chat")
         clip.set(text)
-        send_keys("^a^v")  # replace any unsent draft so only `text` goes out
-        time.sleep(0.4)
-        send_keys("{ENTER}")
-        time.sleep(0.3)
+        keys("^a^v")  # replace any unsent draft so only `text` goes out
+        time.sleep(0.5)
+        _snap(hwnd, "4-typed")
+        if dry_run:
+            keys("^a{DEL}")
+            return
+        keys("{ENTER}")
+        time.sleep(0.5)
+        _snap(hwnd, "5-sent")
